@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Breakout</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #0f172a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            background-color: #1e293b;
+            display: block;
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col items-center justify-center p-4">
+
+    <div class="w-full max-w-2xl bg-slate-800 p-6 rounded-2xl shadow-2xl border border-slate-700 flex flex-col items-center">
+        <!-- Header HUD -->
+        <div class="w-full flex justify-between items-center mb-4">
+            <div>
+                <h1 class="text-2xl font-black tracking-wider text-cyan-400">BREAKOUT</h1>
+                <p class="text-xs text-slate-400">Classic Arcade Mode</p>
+            </div>
+            <div class="flex gap-6 font-mono">
+                <div class="text-center">
+                    <span class="text-xs text-slate-400 block">SCORE</span>
+                    <span id="score-display" class="text-xl font-bold text-emerald-400">000</span>
+                </div>
+                <div class="text-center">
+                    <span class="text-xs text-slate-400 block">LIVES</span>
+                    <span id="lives-display" class="text-xl font-bold text-rose-500">3</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Game Screen -->
+        <div class="relative w-full rounded-xl overflow-hidden border-2 border-slate-600">
+            <!-- Game Over / Game Won Overlays -->
+            <div id="overlay-screen" class="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center text-center p-6 z-10 transition-all duration-300">
+                <h2 id="overlay-title" class="text-3xl font-black text-cyan-400 mb-2">READY PLAYER ONE</h2>
+                <p id="overlay-desc" class="text-sm text-slate-400 mb-6">Use mouse, keyboard arrows, or swipe to move the paddle.</p>
+                <button id="btn-action" class="px-6 py-3 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-lg transition-all transform hover:scale-105 active:scale-95">
+                    START GAME
+                </button>
+            </div>
+
+            <!-- Canvas Element -->
+            <canvas id="game-canvas" class="w-full aspect-[4/3]"></canvas>
+        </div>
+
+        <!-- Bottom Controls Indicator -->
+        <div class="mt-4 text-xs text-slate-500 text-center font-mono">
+            ◄ Left / Right Arrow keys or Mouse to steer deflector
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Logical internal coordinate framework
+        const WIDTH = 800;
+        const HEIGHT = 600;
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+
+        // Simple State variables
+        let score = 0;
+        let lives = 3;
+        let isPlaying = false;
+
+        // Paddle Configuration
+        const paddle = {
+            x: WIDTH / 2 - 60,
+            y: HEIGHT - 30,
+            width: 120,
+            height: 15,
+            speed: 8,
+            color: '#38bdf8' // cyan-400
+        };
+
+        // Ball Configuration
+        const ball = {
+            x: WIDTH / 2,
+            y: HEIGHT - 100,
+            radius: 8,
+            dx: 4,
+            dy: -4,
+            speed: 6,
+            color: '#f43f5e' // rose-500
+        };
+
+        // Brick Grid configuration
+        const brickRows = 5;
+        const brickCols = 8;
+        const brickWidth = 80;
+        const brickHeight = 24;
+        const brickPadding = 10;
+        const brickOffsetTop = 60;
+        const brickOffsetLeft = 45;
+
+        // Custom Brick color gradient per row
+        const rowColors = ['#f43f5e', '#ec4899', '#d946ef', '#a855f7', '#8b5cf6'];
+        let bricks = [];
+
+        // Build simple single-layer grid layout
+        function buildBricks() {
+            bricks = [];
+            for (let r = 0; r < brickRows; r++) {
+                bricks[r] = [];
+                for (let c = 0; c < brickCols; c++) {
+                    bricks[r][c] = {
+                        x: 0,
+                        y: 0,
+                        active: true,
+                        color: rowColors[r]
+                    };
+                }
+            }
+        }
+
+        let leftPressed = false;
+        let rightPressed = false;
+
+        // Mouse controller binding
+        window.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = WIDTH / rect.width;
+            const mouseX = (e.clientX - rect.left) * scaleX;
+            paddle.x = mouseX - paddle.width / 2;
+            clampPaddle();
+        });
+
+        // Touch controller binding (Mobile swipes)
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = WIDTH / rect.width;
+            const touchX = (e.touches[0].clientX - rect.left) * scaleX;
+            paddle.x = touchX - paddle.width / 2;
+            clampPaddle();
+        }, { passive: false });
+
+        // Keyboard listeners
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'Left' || e.key === 'a') leftPressed = true;
+            if (e.key === 'ArrowRight' || e.key === 'Right' || e.key === 'd') rightPressed = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'Left' || e.key === 'a') leftPressed = false;
+            if (e.key === 'ArrowRight' || e.key === 'Right' || e.key === 'd') rightPressed = false;
+        });
+
+        function clampPaddle() {
+            if (paddle.x < 0) paddle.x = 0;
+            if (paddle.x + paddle.width > WIDTH) paddle.x = WIDTH - paddle.width;
+        }
+
+        function startNewGame() {
+            score = 0;
+            lives = 3;
+            document.getElementById('score-display').innerText = '0';
+            document.getElementById('lives-display').innerText = '3';
+            
+            resetBall();
+            buildBricks();
+            
+            isPlaying = true;
+            document.getElementById('overlay-screen').classList.add('hidden');
+        }
+
+        function resetBall() {
+            ball.x = WIDTH / 2;
+            ball.y = HEIGHT - 100;
+            ball.dx = (Math.random() > 0.5 ? 1 : -1) * (3 + Math.random() * 2);
+            ball.dy = -ball.speed;
+            paddle.x = WIDTH / 2 - paddle.width / 2;
+        }
+
+        function showScreen(title, desc, buttonText) {
+            isPlaying = false;
+            const overlay = document.getElementById('overlay-screen');
+            document.getElementById('overlay-title').innerText = title;
+            document.getElementById('overlay-desc').innerText = desc;
+            document.getElementById('btn-action').innerText = buttonText;
+            overlay.classList.remove('hidden');
+        }
+
+        function checkCollisions() {
+            // Wall reflections
+            if (ball.x - ball.radius < 0) {
+                ball.x = ball.radius;
+                ball.dx = -ball.dx;
+            } else if (ball.x + ball.radius > WIDTH) {
+                ball.x = WIDTH - ball.radius;
+                ball.dx = -ball.dx;
+            }
+
+            if (ball.y - ball.radius < 0) {
+                ball.y = ball.radius;
+                ball.dy = -ball.dy;
+            }
+
+            // Fall below bottom screen edge
+            if (ball.y + ball.radius > HEIGHT) {
+                lives--;
+                document.getElementById('lives-display').innerText = lives;
+                if (lives <= 0) {
+                    showScreen("GAME OVER", `Final Score: ${score}`, "TRY AGAIN");
+                } else {
+                    resetBall();
+                }
+                return;
+            }
+
+            // Paddle intersection hit testing
+            if (ball.y + ball.radius >= paddle.y && 
+                ball.y - ball.radius <= paddle.y + paddle.height &&
+                ball.x + ball.radius >= paddle.x && 
+                ball.x - ball.radius <= paddle.x + paddle.width) {
+                
+                // Set rebound angle based on where ball hits paddle
+                const relativeHit = (ball.x - (paddle.x + paddle.width / 2)) / (paddle.width / 2);
+                ball.dx = relativeHit * ball.speed;
+                ball.dy = -Math.abs(ball.dy); // strictly bounce upwards
+                ball.y = paddle.y - ball.radius - 1; // avoid double collision overlap
+            }
+
+            // Brick grid intersection hit testing
+            let activeBricksLeft = false;
+            for (let r = 0; r < brickRows; r++) {
+                for (let c = 0; c < brickCols; c++) {
+                    const b = bricks[r][c];
+                    if (b.active) {
+                        activeBricksLeft = true;
+                        if (ball.x + ball.radius > b.x && 
+                            ball.x - ball.radius < b.x + brickWidth &&
+                            ball.y + ball.radius > b.y && 
+                            ball.y - ball.radius < b.y + brickHeight) {
+                            
+                            b.active = false;
+                            ball.dy = -ball.dy; // flip vertical trajectory
+                            score += 10;
+                            document.getElementById('score-display').innerText = score;
+                        }
+                    }
+                }
+            }
+
+            // Victory Check
+            if (!activeBricksLeft && isPlaying) {
+                showScreen("YOU WIN!", `Excellent! Final Score: ${score}`, "PLAY AGAIN");
+            }
+        }
+
+        function draw() {
+            // Clear Frame
+            ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+            // Draw Bricks
+            for (let r = 0; r < brickRows; r++) {
+                for (let c = 0; c < brickCols; c++) {
+                    const b = bricks[r][c];
+                    if (b.active) {
+                        b.x = c * (brickWidth + brickPadding) + brickOffsetLeft;
+                        b.y = r * (brickHeight + brickPadding) + brickOffsetTop;
+                        
+                        ctx.fillStyle = b.color;
+                        ctx.fillRect(b.x, b.y, brickWidth, brickHeight);
+                        
+                        // Small border highlight
+                        ctx.strokeStyle = '#1e293b';
+                        ctx.lineWidth = 2;
+                        ctx.strokeRect(b.x, b.y, brickWidth, brickHeight);
+                    }
+                }
+            }
+
+            // Draw Paddle
+            ctx.fillStyle = paddle.color;
+            ctx.beginPath();
+            ctx.roundRect(paddle.x, paddle.y, paddle.width, paddle.height, 4);
+            ctx.fill();
+
+            // Draw Ball
+            ctx.fillStyle = ball.color;
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function update() {
+            if (isPlaying) {
+                // Keyboard paddle motion
+                if (leftPressed) {
+                    paddle.x -= paddle.speed;
+                }
+                if (rightPressed) {
+                    paddle.x += paddle.speed;
+                }
+                clampPaddle();
+
+                // Move Ball
+                ball.x += ball.dx;
+                ball.y += ball.dy;
+
+                checkCollisions();
+            }
+
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        // Action/Restart Event
+        document.getElementById('btn-action').addEventListener('click', startNewGame);
+
+        // Pre-build default empty grid visual on load
+        buildBricks();
+        update();
+    </script>
+</body>
+</html>
